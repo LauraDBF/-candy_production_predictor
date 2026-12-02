@@ -1,34 +1,28 @@
-
 import numpy as np
-from datetime import datetime, timedelta
-from pandas import read_sql_query, DataFrame
-from sqlite3 import connect
+import pandas as pd
+from datetime import datetime
+from src.database import read_dataframe, save_dataframe
 
+def simulate_new_day() -> None:
+    """Gera um dado fictício para hoje e adiciona ao banco."""
+    df = read_dataframe('historical_sales')
+    if df.empty:
+        print("Erro: Banco vazio. Rode o data_prep primeiro.")
+        return
 
-def simulate_new_day(conn: sqlite3.Connection):
-    """Simulate sales for 'today' by generating a new record based on historical data and insert it into new_sales table."""
-    # Connect to SQLite database
-    conn = connect('sales_data.db')
-
-    # Read historical sales data
-    df = read_sql_query("SELECT * FROM historical_sales ORDER BY date DESC LIMIT 10", conn)
+    mean_sales = df['y'].mean()
+    std_sales = df['y'].std()
+    new_value = np.random.normal(mean_sales, std_sales)
     
-    # Calculate mean and std deviation of the last 10 days for simulation
-    if len(df) > 0:
-        mean_sales = np.mean(df['sales'])
-        std_dev = np.std(df['sales'])
-
-        # Simulate new sales with some random noise
-        new_sales = np.random.normal(mean_sales, std_dev)
-        
-        # Get today's date and insert into new_sales table
-        today = datetime.now().strftime('%Y-%m-%d')
-        conn.execute("INSERT INTO new_sales (date, sales) VALUES (?, ?)", (today, new_sales))
-        conn.commit()
-
-    # Close connection
-    conn.close()
-
-
-if __name__ == "__main__":
-    simulate_new_day()
+    today = pd.to_datetime(datetime.now().date())
+    
+    new_data = pd.DataFrame({
+        'ds': [today.strftime('%Y-%m-%d')], # Converte para string para o SQLite aceitar
+        'y': [max(0, new_value)]
+    })
+    
+    df_updated = pd.concat([df, new_data], ignore_index=True)
+    df_updated = df_updated.drop_duplicates(subset=['ds'], keep='last')
+    
+    save_dataframe(df_updated, 'historical_sales')
+    print(f"Simulação: Novo dia {today.date()} adicionado com venda de R$ {new_data['y'].iloc[0]:.2f}.")

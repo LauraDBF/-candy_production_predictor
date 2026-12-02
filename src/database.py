@@ -1,39 +1,28 @@
-
 import sqlite3
-from pandas import DataFrame
+import pandas as pd
+from pathlib import Path
 
+# Define o caminho do banco de dados
+DB_DIR = Path(__file__).resolve().parent.parent / "data" / "local_db"
+DB_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DB_DIR / "coffee_sales.db"
 
-def create_tables(conn: sqlite3.Connection):
-    conn.execute('''
-        CREATE TABLE IF NOT EXISTS historical_sales (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT NOT NULL,
-            sales REAL NOT NULL
-        )
-    ''')
-    
-    conn.execute('''
-        CREATE TABLE IF NOT EXISTS new_sales (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT NOT NULL,
-            sales REAL NOT NULL
-        )
-    ''')
+def get_connection() -> sqlite3.Connection:
+    return sqlite3.connect(DB_PATH)
 
-    conn.execute('''
-        CREATE TABLE IF NOT EXISTS predictions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT NOT NULL,
-            forecasted_sales REAL NOT NULL
-        )
-    ''')
-    
-    conn.commit()
+def save_dataframe(df: pd.DataFrame, table_name: str, if_exists: str = 'replace') -> None:
+    with get_connection() as conn:
+        df.to_sql(table_name, conn, if_exists=if_exists, index=False)
 
+def read_dataframe(table_name: str) -> pd.DataFrame:
+    with get_connection() as conn:
+        try:
+            return pd.read_sql(f"SELECT * FROM {table_name}", conn)
+        except Exception:
+            return pd.DataFrame()
 
-def to_sql(df: DataFrame, table_name: str, conn: sqlite3.Connection):
-    df.to_sql(table_name, con=conn, if_exists='replace', index=False)
-
-
-def read_from_sql(conn: sqlite3.Connection, table_name: str) -> DataFrame:
-    return pd.read_sql_query(f"SELECT * FROM {table_name}", conn)
+def execute_query(query: str) -> None:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(query)
+        conn.commit()

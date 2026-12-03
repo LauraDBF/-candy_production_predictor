@@ -1,0 +1,26 @@
+{
+    "version": "1.0.0",
+    "algorithm": "XGBoost",
+    "features": [
+        "hour",
+        "day_of_week",
+        "month",
+        "coffee_name_Americano with Milk",
+        "coffee_name_Cappuccino",
+        "coffee_name_Cocoa",
+        "coffee_name_Cortado",
+        "coffee_name_Espresso",
+        "coffee_name_Hot Chocolate",
+        "coffee_name_Latte",
+        "cash_type_cash"
+    ],
+    "metrics": {
+        "mae": 0.4257,
+        "rmse": 0.7647,
+        "r2": 0.9762
+    },
+    "train_size": 3636,
+    "description": "Modelo treinado com dados brutos reais.",
+    "filename": "xgboost_v1.0.0_2026-12-03.pkl",
+    "saved_at": "2026-12-03"
+}

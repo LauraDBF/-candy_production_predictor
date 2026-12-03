@@ -1,25 +1,27 @@
-import logging
-from src.data_prep import prepare_initial_data
-from src.model_trainer import train_all_models
-from src.database import read_dataframe
+# src/pipeline.py
+import pandas as pd
+import numpy as np
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-
-def run_pipeline():
-    """Executa o fluxo completo: Ingestão -> Treinamento."""
-    logging.info("Iniciando pipeline de dados...")
+def build_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Constrói as features para o modelo. Função pura (sem I/O)."""
+    df_feat = df.copy()
     
-    # 1. Verifica se o banco já tem dados. Se não, prepara.
-    df_hist = read_dataframe('historical_sales')
-    if df_hist.empty:
-        logging.info("Tabela histórica vazia. Executando data_prep...")
-        prepare_initial_data()
+    # 1. Features temporais (P1.7)
+    # Certifique-se que a coluna de data está no formato datetime
+    df_feat['timestamp'] = pd.to_datetime(df_feat['timestamp'])
+    df_feat['hour'] = df_feat['timestamp'].dt.hour
+    df_feat['day_of_week'] = df_feat['timestamp'].dt.dayofweek
+    df_feat['is_weekend'] = df_feat['day_of_week'].isin([5, 6]).astype(int)
     
-    # 2. Executa o treinamento de todos os modelos listados no bootstrap.json
-    logging.info("Iniciando treinamento dos modelos configurados...")
-    train_all_models()
+    # 2. Análise de Elasticidade/Variância de Preço (P1.6)
+    # Exemplo simples: Preço médio do item na última semana vs preço atual
+    # (Adapte conforme a necessidade do seu modelo)
+    df_feat['price_vs_rolling_mean'] = df_feat.groupby('item_id')['price'].transform(
+        lambda x: x / x.rolling(window=7, min_periods=1).mean()
+    )
     
-    logging.info("Pipeline concluído com sucesso!")
-
-if __name__ == "__main__":
-    run_pipeline()
+    # 3. Codificação de categorias
+    # Se tiver colunas categóricas, faça o encoding aqui
+    # df_feat = pd.get_dummies(df_feat, columns=['category'])
+    
+    return df_feat

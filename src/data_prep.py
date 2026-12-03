@@ -1,34 +1,51 @@
+# src/data_prep.py
 import pandas as pd
-from pathlib import Path
-from src.database import save_dataframe
+import numpy as np
 
-def prepare_initial_data() -> None:
-    """Lê o index_1.csv, agrega por dia e salva no SQLite."""
-    # Define o caminho para a pasta data/raw
-    base_dir = Path(__file__).resolve().parent.parent
-    file_path = base_dir / "data" / "raw" / "index_1.csv"
+def remove_duplicates_by_card(df: pd.DataFrame, time_window_sec: int = 60) -> pd.DataFrame:
+    """
+    Remove transações duplicadas do mesmo card_id.
+    Regra: Mesmo card_id, mesmo valor, com diferença de tempo < time_window_sec.
+    """
+    # ATENÇÃO: Ajuste 'card_id', 'amount' e 'timestamp' para os nomes reais das suas colunas
+    df = df.sort_values(['card_id', 'timestamp'])
     
-    if not file_path.exists():
-        print(f"Erro: Arquivo {file_path} não encontrado. Verifique a pasta data/raw.")
-        return
+    # Calcula a diferença de tempo entre transações consecutivas do mesmo cartão
+    df['time_diff'] = df.groupby('card_id')['timestamp'].diff().dt.total_seconds()
+    
+    # Marca duplicatas (mesmo valor e tempo muito próximo)
+    duplicatas = (df['amount'].diff() == 0) & (df['time_diff'] < time_window_sec)
+    
+    return df[~duplicatas].drop(columns=['time_diff'])
 
-    print("Lendo dados brutos...")
-    df = pd.read_csv(file_path)
+def handle_outliers(df: pd.DataFrame, column: str, method: str = 'mad', threshold: float = 3.5) -> pd.DataFrame:
+    """
+    Trata outliers na coluna especificada usando MAD (Median Absolute Deviation).
+    Pode ser ajustado para 'remove' ou 'winsorize'.
+    """
+    df_clean = df.copy()
     
-    # Tratamento de datas e valores nulos
-    df['datetime'] = pd.to_datetime(df['datetime'], errors='coerce')
-    df = df.dropna(subset=['datetime', 'money'])
+    if method == 'mad':
+        median = df_clean[column].median()
+        mad = np.median(np.abs(df_clean[column] - median))
+        
+        if mad == 0:
+            return df_clean # Evita divisão por zero
+            
+        # Calcula o Z-score modificado
+        mod_z = 0.6745 * (df_clean[column] - median) / mad
+        outliers = np.abs(mod_z) > threshold
+        
+        # Aqui escolhemos remover, mas você pode winsorizar (substituir pelos limites)
+        df_clean = df_clean[~outliers]
+        
+    return df_clean
 
-    # Agregação diária: Soma do faturamento por dia
-    df['ds'] = df['datetime'].dt.normalize() # Zera as horas para agrupar por dia
-    df_agg = df.groupby('ds')['money'].sum().reset_index()
-    
-    # Renomeia para o padrão do Prophet
-    df_agg.rename(columns={'money': 'y'}, inplace=True)
-    
-    # Ordena por data
-    df_agg = df_agg.sort_values('ds').reset_index(drop=True)
-    
-    # Salva no banco
-    save_dataframe(df_agg, 'historical_sales')
-    print(f"Dados históricos processados e salvos no SQLite. Total de dias: {len(df_agg)}")
+def clean_data(df: pd.DataFrame) -> pd.DataFrame:
+    """Pipeline principal de limpeza."""
+    print(f"Linhas originais: {len(df)}")
+    df = remove_duplicates_by_card(df)
+    print(f"Linhas após remover duplicatas: {len(df)}")
+    # Aplique o handle_outliers nas colunas numéricas relevantes (ex: 'price', 'quantity')
+    # df = handle_outliers(df, 'price')
+    return df

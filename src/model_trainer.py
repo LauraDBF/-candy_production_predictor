@@ -76,7 +76,7 @@ def train_xgboost(df: pd.DataFrame, target_col: str = 'sales', test_size: float 
     
     # Remove colunas não preditivas (como datas brutas ou IDs)
     # Ajuste essa lista conforme as colunas reais do seu DataFrame
-    drop_cols = [target_col, 'date', 'timestamp', 'card_id', 'transaction_id']
+    drop_cols = [target_col, 'date', 'timestamp', 'card_id', 'transaction_id', 'datetime']
     features = [c for c in df.columns if c not in drop_cols]
     
     X = df[features]
@@ -111,6 +111,64 @@ def train_xgboost(df: pd.DataFrame, target_col: str = 'sales', test_size: float 
     
     print(f"Treinamento concluído! Métricas: {metrics}")
     return model, metrics, features
+
+def backtest_model(df_features: pd.DataFrame, target_col: str = 'money', test_size: float = 0.2):
+    """
+    Treina o modelo em uma parte dos dados e prevê no resto para validar a acurácia histórica.
+    Retorna as datas, os valores reais e os valores previstos para montar o gráfico no Streamlit.
+    """
+    import pandas as pd
+    import numpy as np
+    import xgboost as xgb
+    from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+    from sklearn.model_selection import train_test_split
+
+    df_model = df_features.copy()
+    
+    # Tenta manter a data para o eixo X do gráfico, mas remove do treino do modelo
+    if 'date' in df_model.columns:
+        datas = df_model['date']
+    else:
+        datas = pd.Series(range(len(df_model)))
+
+    # Remove colunas que não são features (mas garante que 'date' não vá para o X)
+    drop_cols = [target_col, 'date', 'datetime', 'card', 'source_file']
+    features = [c for c in df_model.columns if c not in drop_cols]
+    
+    X = df_model[features]
+    y = df_model[target_col]
+
+    # Split (shuffle=False crucial para séries temporais, mantém a ordem cronológica)
+    X_train, X_test, y_train, y_test, datas_train, datas_test = train_test_split(
+        X, y, datas, test_size=test_size, shuffle=False 
+    )
+
+    # Treina modelo rápido (usando os mesmos parâmetros do treino principal)
+    model = xgb.XGBRegressor(n_estimators=100, learning_rate=0.1, max_depth=5, random_state=42)
+    model.fit(X_train, y_train)
+
+    # Prevê
+    preds = model.predict(X_test)
+
+    # Calcula métricas
+    mae = mean_absolute_error(y_test, preds)
+    rmse = np.sqrt(mean_squared_error(y_test, preds))
+    r2 = r2_score(y_test, preds)
+
+    # Retorna um DataFrame com o resultado para facilitar o Plotly
+    df_resultado = pd.DataFrame({
+        'Data': datas_test,
+        'Real': y_test,
+        'Previsto': preds
+    }).sort_values('Data')
+
+    metricas = {
+        'mae': round(mae, 2), 
+        'rmse': round(rmse, 2), 
+        'r2': round(r2, 4)
+    }
+
+    return df_resultado, metricas
 
 def predict_stock(demand_forecast: float, lead_time_days: int, safety_stock: float) -> dict:
     """P1.8 e P1.9 - Cálculo de ponto de pedido e estoque de segurança"""

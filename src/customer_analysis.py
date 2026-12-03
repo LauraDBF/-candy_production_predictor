@@ -1,40 +1,35 @@
+# src/customer_analysis.py
 import pandas as pd
-from pathlib import Path
-from src.database import save_dataframe
 
-def generate_customer_insights():
-    """Lê o CSV bruto e gera as tabelas de recorrência e horários."""
-    base_dir = Path(__file__).resolve().parent.parent
-    file_path = base_dir / "data" / "raw" / "index_1.csv"
+def get_top_clients_and_habits(df: pd.DataFrame, top_n: int = 5):
+    """
+    Analisa o comportamento dos clientes baseando-se na coluna 'card'.
+    Ignora pagamentos em dinheiro (onde card é nulo).
+    """
+    # 1. Filtra apenas quem usou cartão (ignora nulos/cash)
+    df_card = df[df['card'].notna()].copy()
     
-    if not file_path.exists():
-        print("Arquivo index_1.csv não encontrado.")
-        return
+    if df_card.empty:
+        return None, None, None, None
 
-    df = pd.read_csv(file_path)
-    df['datetime'] = pd.to_datetime(df['datetime'], errors='coerce')
-    df = df.dropna(subset=['datetime', 'money'])
-
-    # 1. Análise de Recorrência (Clientes com Cartão)
-    # Filtra apenas quem pagou com cartão e agrupa por ID do cartão
-    df_card = df[df['cash_type'] == 'card'].copy()
-    clientes = df_card.groupby('card').agg(
-        total_gasto=('money', 'sum'),
-        total_compras=('money', 'count'),
-        ultima_compra=('datetime', 'max')
-    ).reset_index().sort_values(by='total_gasto', ascending=False)
+    # 2. Agrupa por cliente (card) para encontrar os Top N
+    clientes_agg = df_card.groupby('card').agg({
+        'money': 'sum',
+        'coffee_name': 'count'
+    }).rename(columns={'money': 'Total_Gasto', 'coffee_name': 'Total_Compras'})
     
-    save_dataframe(clientes, 'customer_analysis')
-    print("Tabela de recorrência de clientes gerada.")
-
-    # 2. Análise de Horários (Vendas por Hora e Produto)
-    df['hour'] = df['datetime'].dt.hour
-    horarios = df.groupby(['hour', 'coffee_name']).agg(
-        total_money=('money', 'sum')
-    ).reset_index()
+    top_clientes_ids = clientes_agg.nlargest(top_n, 'Total_Gasto').index
+    df_top_clientes = clientes_agg.loc[top_clientes_ids].reset_index()
     
-    save_dataframe(horarios, 'hourly_sales')
-    print("Tabela de vendas por horário gerada.")
+    # 3. Filtra o dataset original apenas para esses Top Clientes
+    df_top_compras = df_card[df_card['card'].isin(top_clientes_ids)]
 
-if __name__ == "__main__":
-    generate_customer_insights()
+    # 4. Quais cafés esses top clientes mais bebem?
+    cafes_top_clientes = df_top_compras['coffee_name'].value_counts().reset_index()
+    cafes_top_clientes.columns = ['coffee_name', 'quantidade']
+
+    # 5. Horário de compra desses clientes
+    horario_top_clientes = df_top_compras.groupby('hour')['money'].count().reset_index()
+    horario_top_clientes.columns = ['hour', 'transacoes']
+
+    return df_top_clientes, cafes_top_clientes, horario_top_clientes, df_top_compras

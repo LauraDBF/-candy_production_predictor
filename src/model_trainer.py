@@ -1,138 +1,124 @@
-import json
+# src/model_trainer.py
+import os
 import joblib
+import json
 import pandas as pd
 import numpy as np
-from pathlib import Path
-from prophet import Prophet
-from xgboost import XGBRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error
-from src.database import read_dataframe, save_dataframe
+from datetime import datetime
+import xgboost as xgb
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import train_test_split
 
-def create_time_features(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.copy()
-    df['dayofweek'] = df['ds'].dt.dayofweek
-    df['month'] = df['ds'].dt.month
-    df['dayofyear'] = df['ds'].dt.dayofyear
-    df['quarter'] = df['ds'].dt.quarter
-    return df
+# Caminho absoluto para evitar problemas de diretório no Streamlit ou Jupyter
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODELS_DIR = os.path.join(BASE_DIR, "models", "registry")
 
-def train_all_models() -> pd.DataFrame:
-    base_dir = Path(__file__).resolve().parent.parent
-    config_path = base_dir / "config" / "bootstrap.json"
-    model_dir = base_dir / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
+def save_model_with_metadata(model, model_name: str, metadata: dict):
+    """Salva o modelo e seus metadados (P0.2)"""
+    if not os.path.exists(MODELS_DIR):
+        os.makedirs(MODELS_DIR)
     
-    with open(config_path, 'r') as f:
-        config = json.load(f)
-        
-    df_hist = read_dataframe('historical_sales')
-    if df_hist.empty:
-        print("Erro: Sem dados.")
-        return pd.DataFrame()
-
-    df_hist['ds'] = pd.to_datetime(df_hist['ds'], format='mixed') #teste
-    df_hist = df_hist.sort_values('ds')
+    version = f"v{metadata.get('version', '1.0.0')}"
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    filename = f"{model_name}_{version}_{date_str}.pkl"
+    filepath = os.path.join(MODELS_DIR, filename)
     
-    horizon = config.get('forecast_horizon_days', 14)
-    models_to_run = config.get('models_to_run', ['prophet'])
+    # Salva o modelo
+    joblib.dump(model, filepath)
     
-    # SEPARAÇÃO DE TREINO E TESTE (Holdout de 20%)
-    split_idx = int(len(df_hist) * 0.8)
-    train_df = df_hist.iloc[:split_idx].copy()
-    test_df = df_hist.iloc[split_idx:].copy()
+    # Salva os metadados
+    metadata['filename'] = filename
+    metadata['saved_at'] = date_str
+    meta_path = os.path.join(MODELS_DIR, f"{model_name}_{version}.json")
     
-    all_forecasts = []
-    metrics_list = []
-
-    for model_name in models_to_run:
-        print(f"--- Treinando modelo: {model_name.upper()} ---")
-        params = config.get('models_config', {}).get(model_name, {})
+    with open(meta_path, 'w', encoding='utf-8') as f:
+        json.dump(metadata, f, indent=4, ensure_ascii=False)
         
-        if model_name == "prophet":
-            model = Prophet(**params)
-            model.fit(train_df) # Treina só com 80%
-            
-            # Previsão para o período de teste (para calcular métricas)
-            future_test = model.make_future_dataframe(periods=len(test_df))
-            forecast_test = model.predict(future_test)
-            preds_test = forecast_test.iloc[-len(test_df):]['yhat'].values
-            
-            # Calcula Métricas
-            mae = mean_absolute_error(test_df['y'], preds_test)
-            mape = np.mean(np.abs((test_df['y'] - preds_test) / test_df['y'])) * 100
-            
-            metrics_list.append({
-                'model_name': model_name, 'mae': mae, 'mape': mape,
-                'train_size': len(train_df), 'test_size': len(test_df)
-            })
-            
-            # Retreina com 100% para a previsão futura real
-            model_full = Prophet(**params)
-            model_full.fit(df_hist)
-            joblib.dump(model_full, model_dir / f'{model_name}_model.pkl')
-            
-            future = model_full.make_future_dataframe(periods=horizon)
-            forecast = model_full.predict(future)
-            
-            result_df = forecast[['ds', 'yhat', 'yhat_lower', 'yhat_upper']].copy()
-            result_df['model_name'] = model_name
-            
-            # Dados de validação para o Dashboard
-            val_df = pd.DataFrame({'ds': test_df['ds'], 'y_real': test_df['y'], 'y_pred': preds_test})
-            val_df['model_name'] = model_name
-            save_dataframe(val_df, f'validation_{model_name}')
+    print(f"✅ Modelo salvo com sucesso em: {filepath}")
+    print(f"✅ Metadados salvos em: {meta_path}")
 
-        elif model_name == "xgboost":
-            df_features = create_time_features(train_df)
-            X_train = df_features[['dayofweek', 'month', 'dayofyear', 'quarter']]
-            y_train = df_features['y']
+def load_model_safely(model_name: str, expected_features: list):
+    """
+    Carrega o modelo validando se ele está de acordo com o esperado (P0.1 / P0.2).
+    Lança exceção clara se houver incompatibilidade, evitando crash silencioso.
+    """
+    if not os.path.exists(MODELS_DIR):
+        os.makedirs(MODELS_DIR)
+        
+    files = [f for f in os.listdir(MODELS_DIR) if f.startswith(model_name) and f.endswith('.pkl')]
+    
+    if not files:
+        raise FileNotFoundError(f"Nenhum modelo .pkl encontrado na pasta {MODELS_DIR} para '{model_name}'.")
+    
+    latest_file = sorted(files)[-1] # Pega o mais recente
+    filepath = os.path.join(MODELS_DIR, latest_file)
+    
+    try:
+        model = joblib.load(filepath)
+    except Exception as e:
+        raise RuntimeError(f"Falha ao carregar o modelo {latest_file}. Verifique as versões das libs. Erro: {e}")
+    
+    # Validação de Schema (Proteção contra quebra)
+    if hasattr(model, 'feature_names_in_'):
+        model_features = list(model.feature_names_in_)
+        missing = [f for f in expected_features if f not in model_features]
+        if missing:
+            raise ValueError(f"Schema incompatível. Features faltando no modelo: {missing}")
             
-            test_features = create_time_features(test_df)
-            X_test = test_features[['dayofweek', 'month', 'dayofyear', 'quarter']]
-            
-            model = XGBRegressor(**params)
-            model.fit(X_train, y_train)
-            
-            preds_test = model.predict(X_test)
-            mae = mean_absolute_error(test_df['y'], preds_test)
-            mape = np.mean(np.abs((test_df['y'] - preds_test) / test_df['y'])) * 100
-            
-            metrics_list.append({
-                'model_name': model_name, 'mae': mae, 'mape': mape,
-                'train_size': len(train_df), 'test_size': len(test_df)
-            })
-            
-            # Retreina com 100%
-            df_full_features = create_time_features(df_hist)
-            X_full = df_full_features[['dayofweek', 'month', 'dayofyear', 'quarter']]
-            model_full = XGBRegressor(**params)
-            model_full.fit(X_full, df_hist['y'])
-            joblib.dump(model_full, model_dir / f'{model_name}_model.pkl')
-            
-            future_dates = pd.date_range(start=df_hist['ds'].max() + pd.Timedelta(days=1), periods=horizon)
-            future_df = pd.DataFrame({'ds': future_dates})
-            future_features = create_time_features(future_df)
-            X_future = future_features[['dayofweek', 'month', 'dayofyear', 'quarter']]
-            
-            preds = model_full.predict(X_future)
-            result_df = pd.DataFrame({
-                'ds': future_dates, 'yhat': preds,
-                'yhat_lower': preds * 0.85, 'yhat_upper': preds * 1.15,
-                'model_name': model_name
-            })
-            
-            val_df = pd.DataFrame({'ds': test_df['ds'], 'y_real': test_df['y'], 'y_pred': preds_test})
-            val_df['model_name'] = model_name
-            save_dataframe(val_df, f'validation_{model_name}')
-            
-        all_forecasts.append(result_df)
+    return model
 
-    if all_forecasts:
-        final_forecast = pd.concat(all_forecasts, ignore_index=True)
-        save_dataframe(final_forecast, 'predictions')
-        
-    if metrics_list:
-        save_dataframe(pd.DataFrame(metrics_list), 'model_metrics')
-        
-    print("Modelos treinados, validados e previsões salvas.")
-    return None
+def train_xgboost(df: pd.DataFrame, target_col: str = 'sales', test_size: float = 0.2):
+    """
+    Treina um modelo XGBoost de regressão.
+    Assume que o dataframe já passou pelo build_features.
+    """
+    print("Iniciando treinamento do XGBoost...")
+    
+    # Remove colunas não preditivas (como datas brutas ou IDs)
+    # Ajuste essa lista conforme as colunas reais do seu DataFrame
+    drop_cols = [target_col, 'date', 'timestamp', 'card_id', 'transaction_id']
+    features = [c for c in df.columns if c not in drop_cols]
+    
+    X = df[features]
+    y = df[target_col]
+    
+    # Split Treino/Teste
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, random_state=42)
+    
+    # Treino do modelo
+    model = xgb.XGBRegressor(
+        n_estimators=100,
+        learning_rate=0.1,
+        max_depth=5,
+        random_state=42,
+        objective='reg:squarederror',
+        enable_categorical=False # Força o XGBoost a exigir apenas números
+    )
+    
+    model.fit(X_train, y_train)
+    
+    # Avaliação
+    preds = model.predict(X_test)
+    mae = mean_absolute_error(y_test, preds)
+    rmse = np.sqrt(mean_squared_error(y_test, preds))
+    r2 = r2_score(y_test, preds)
+    
+    metrics = {
+        "mae": round(mae, 4),
+        "rmse": round(rmse, 4),
+        "r2": round(r2, 4)
+    }
+    
+    print(f"Treinamento concluído! Métricas: {metrics}")
+    return model, metrics, features
+
+def predict_stock(demand_forecast: float, lead_time_days: int, safety_stock: float) -> dict:
+    """P1.8 e P1.9 - Cálculo de ponto de pedido e estoque de segurança"""
+    reorder_point = (demand_forecast * lead_time_days) + safety_stock
+    
+    return {
+        "reorder_point": reorder_point,
+        "demand_forecast": demand_forecast,
+        "safety_stock": safety_stock,
+        "alert": demand_forecast < reorder_point
+    }

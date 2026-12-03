@@ -1,32 +1,57 @@
+# app/components/tab_validacao.py
 import streamlit as st
 import pandas as pd
-import plotly.graph_objects as go
-from src.database import read_dataframe
+import json
+import os
+from src.model_trainer import MODELS_DIR
 
-def render_tab_validacao():
-    st.subheader("Avaliação de Performance dos Modelos")
-    st.markdown("Os modelos foram testados com dados que **não viram** durante o treinamento (Holdout de 20%) para simular o mundo real.")
+def render():
+    st.header("🔍 Validação Automatizada de Modelos")
+    st.markdown("Comparação de métricas entre o modelo atual e o novo modelo gerado.")
     
-    df_metrics = read_dataframe('model_metrics')
-    df_pred = read_dataframe('predictions')
-    modelos_disponiveis = df_pred['model_name'].unique().tolist() if not df_pred.empty else []
+    # --- Mock de dados (AJUSTE AQUI lendo do seu metadata.json) ---
+    metricas_atuais = {
+        "Modelo": "XGBoost v1.0.0",
+        "Data Treino": "2026-11-15",
+        "MAE": 0.15,
+        "RMSE": 0.22,
+        "R2": 0.85
+    }
 
-    if not df_metrics.empty:
-        col1, col2 = st.columns(2)
-        with col1:
-            st.dataframe(df_metrics.style.format({'mae': 'R$ {:.2f}', 'mape': '{:.1f}%'}), use_container_width=True)
-        with col2:
-            st.info("O MAPE (Erro Percentual) indica o quanto o modelo erra. Abaixo de 15% é excelente para varejo. MAE é o erro em Reais.")
+    metricas_novo = {
+        "Modelo": "XGBoost v1.1.0",
+        "Data Treino": "2026-12-03",
+        "MAE": 0.12,
+        "RMSE": 0.18,
+        "R2": 0.89
+    }
+
+    # --- Exibição Comparativa ---
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("Modelo em Produção")
+        st.table(pd.DataFrame([metricas_atuais]).T.style.format(precision=4))
     
-    st.markdown("---")
-    if modelos_disponiveis:
-        model_val = st.selectbox("Selecione o modelo para visualizar o Backtesting:", modelos_disponiveis)
-        df_val = read_dataframe(f'validation_{model_val}')
+    with col2:
+        st.subheader("Novo Modelo (Candidato)")
+        st.table(pd.DataFrame([metricas_novo]).T.style.format(precision=4))
         
-        if not df_val.empty:
-            df_val['ds'] = pd.to_datetime(df_val['ds'])
-            fig_val = go.Figure()
-            fig_val.add_trace(go.Scatter(x=df_val['ds'], y=df_val['y_real'], mode='lines+markers', name='Venda Real', line=dict(color='#2E8B57')))
-            fig_val.add_trace(go.Scatter(x=df_val['ds'], y=df_val['y_pred'], mode='lines', name='Previsão do Modelo', line=dict(color='#FF6347', dash='dash')))
-            fig_val.update_layout(title="Teste Cego: Dados reais que o modelo tentou prever", plot_bgcolor='#FFFFFF')
-            st.plotly_chart(fig_val, use_container_width=True)
+    # --- Lógica de Decisão de Promoção (P1.4) ---
+    st.divider()
+    st.subheader("Decisão de Promoção")
+    
+    # Critério: O novo modelo tem MAE e RMSE menores e R2 maior?
+    melhora_mae = metricas_novo['MAE'] < metricas_atuais['MAE']
+    melhora_rmse = metricas_novo['RMSE'] < metricas_atuais['RMSE']
+    melhora_r2 = metricas_novo['R2'] > metricas_atuais['R2']
+    
+    if melhora_mae and melhora_rmse and melhora_r2:
+        st.success("✅ O novo modelo é superior em todas as métricas. Recomendado para promoção.")
+        if st.button("🚀 Promover para Produção", type="primary"):
+            # Aqui entraria a chamada para mover o arquivo para produção / atualizar o registry
+            st.balloons()
+            st.success("Modelo promovido com sucesso! (Implementar lógica de arquivo)")
+    else:
+        st.error("❌ O novo modelo não supera o modelo atual. Manter o modelo em produção.")
+        if st.button("Executar Validação Novamente"):
+            st.rerun()

@@ -1,28 +1,27 @@
+# src/database.py
 import sqlite3
-import pandas as pd
-from pathlib import Path
+import os
+from contextlib import contextmanager
 
-# Define o caminho do banco de dados
-DB_DIR = Path(__file__).resolve().parent.parent / "data" / "local_db"
-DB_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = DB_DIR / "coffee_sales.db"
+DB_PATH = os.path.join("data", "local_db", "coffee_sales.db")
 
-def get_connection() -> sqlite3.Connection:
-    return sqlite3.connect(DB_PATH)
+@contextmanager
+def get_db_connection():
+    """Context manager para garantir que a conexão seja fechada corretamente."""
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        # Retorna linhas como dicionários para facilitar o uso no pandas
+        conn.row_factory = sqlite3.Row 
+        yield conn
+    except sqlite3.Error as e:
+        print(f"Erro no banco de dados: {e}")
+        raise
+    finally:
+        if conn:
+            conn.close()
 
-def save_dataframe(df: pd.DataFrame, table_name: str, if_exists: str = 'replace') -> None:
-    with get_connection() as conn:
-        df.to_sql(table_name, conn, if_exists=if_exists, index=False)
-
-def read_dataframe(table_name: str) -> pd.DataFrame:
-    with get_connection() as conn:
-        try:
-            return pd.read_sql(f"SELECT * FROM {table_name}", conn)
-        except Exception:
-            return pd.DataFrame()
-
-def execute_query(query: str) -> None:
-    with get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(query)
-        conn.commit()
+def load_data(query: str) -> "pd.DataFrame":
+    import pandas as pd
+    with get_db_connection() as conn:
+        return pd.read_sql_query(query, conn)

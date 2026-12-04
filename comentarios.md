@@ -1,0 +1,1 @@
+- Adicionar regressão logistica e outras opções de modelos para realizar o treino

@@ -8,6 +8,11 @@ from datetime import datetime
 import xgboost as xgb
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.ensemble import GradientBoostingRegressor
+from prophet import Prophet
 
 # Caminho absoluto para evitar problemas de diretório no Streamlit ou Jupyter
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -180,3 +185,81 @@ def predict_stock(demand_forecast: float, lead_time_days: int, safety_stock: flo
         "safety_stock": safety_stock,
         "alert": demand_forecast < reorder_point
     }
+
+def train_and_compare_models(df_raw: pd.DataFrame, target_col: str = 'money', models_config: dict = None):
+    """
+    Treina múltiplos modelos em dados DIÁRIOS (agrupados).
+    Isso permite comparar o Prophet com XGBoost de forma justa (Faturamento Diário).
+    """
+    from sklearn.model_selection import train_test_split
+    
+    # 1. AGREGA OS DADOS POR DIA (Crucial para séries temporais)
+    # O XGBoost preverá o total do dia, e o Prophet também.
+    df_daily = df_raw.groupby('date')[target_col].sum().reset_index()
+    df_daily = df_daily.sort_values('date').reset_index(drop=True)
+    
+    # Cria features numéricas para os modelos baseados em árvore
+    df_daily['day_of_week'] = df_daily['date'].dt.dayofweek
+    df_daily['month'] = df_daily['date'].dt.month
+    df_daily['day'] = df_daily['date'].dt.day
+    
+    # Para o Prophet, a data fica na coluna 'ds'
+    df_daily['ds'] = df_daily['date']
+    df_daily['y'] = df_daily[target_col]
+    
+    # Separação Treino/Teste cronológica
+    split_idx = int(len(df_daily) * 0.8)
+    train_df = df_daily.iloc[:split_idx]
+    test_df = df_daily.iloc[split_idx:]
+    
+    # Features para os modelos scikit-learn
+    features = ['day_of_week', 'month', 'day']
+    X_train, y_train = train_df[features], train_df['y']
+    X_test, y_test = test_df[features], test_df['y']
+    
+    results = {}
+    trained_models = {}
+    
+    for model_name, config in models_config.items():
+        try:
+            if model_name == 'Prophet':
+                # O Prophet usa ds e y
+                model = Prophet(**config)
+                model.fit(train_df[['ds', 'y']])
+                
+                # Previsão nos dados de teste
+                forecast = model.predict(test_df[['ds']])
+                preds = forecast['yhat'].values
+                
+            else:
+                # Modelos tradicionais
+                if model_name == 'XGBoost':
+                    model = xgb.XGBRegressor(**config)
+                elif model_name == 'Gradient Boosting':
+                    model = GradientBoostingRegressor(**config)
+                elif model_name == 'Random Forest':
+                    model = RandomForestRegressor(**config)
+                elif model_name == 'Regressão Linear':
+                    model = LinearRegression(**config)
+                else:
+                    continue
+                    
+                model.fit(X_train, y_train)
+                preds = model.predict(X_test)
+            
+            # Calcula Métricas
+            mae = mean_absolute_error(y_test, preds)
+            rmse = np.sqrt(mean_squared_error(y_test, preds))
+            r2 = r2_score(y_test, preds)
+            
+            results[model_name] = {
+                'MAE': round(mae, 2),
+                'RMSE': round(rmse, 2),
+                'R²': round(r2, 4)
+            }
+            trained_models[model_name] = model
+            
+        except Exception as e:
+            results[model_name] = {'Erro': str(e)}
+            
+    return results, trained_models

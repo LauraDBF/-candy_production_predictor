@@ -43,13 +43,13 @@ with st.sidebar:
         st.session_state.current_page = "Home"
         
     # Cria os botões. Se um for clicado, atualiza a página atual.
-    if st.button("🏠 Home", use_container_width=True): st.session_state.current_page = "Home"
-    if st.button("🔬 Análise", use_container_width=True): st.session_state.current_page = "Análise"
-    if st.button("📈 Previsão", use_container_width=True): st.session_state.current_page = "Previsão"
-    if st.button("📦 Estoque", use_container_width=True): st.session_state.current_page = "Estoque"
-    if st.button("⚙️ Validação", use_container_width=True): st.session_state.current_page = "Validação"
-    if st.button("📅 Escala", use_container_width=True): st.session_state.current_page = "Escala"
-    if st.button("💰 Tributário", use_container_width=True): st.session_state.current_page = "Tributário"
+    if st.button("🏠 Home", width='stretch'): st.session_state.current_page = "Home"
+    if st.button("🔬 Análise", width='stretch'): st.session_state.current_page = "Análise"
+    if st.button("📈 Previsão", width='stretch'): st.session_state.current_page = "Previsão"
+    if st.button("📦 Estoque", width='stretch'): st.session_state.current_page = "Estoque"
+    if st.button("⚙️ Validação", width='stretch'): st.session_state.current_page = "Validação"
+    if st.button("📅 Escala", width='stretch'): st.session_state.current_page = "Escala"
+    if st.button("💰 Tributário", width='stretch'): st.session_state.current_page = "Tributário"
 
 # --- ROTEAMENTO DAS PÁGINAS ---
 pagina = st.session_state.current_page
